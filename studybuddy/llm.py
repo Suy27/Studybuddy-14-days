@@ -1,17 +1,31 @@
 import os
 from dotenv import load_dotenv
-from langchain_google_genai import ChatGoogleGenerativeAI
 
 load_dotenv()
 
-def get_llm(model: str = "gemini-3.5-flash-lite", temperature: float = 0.0, max_output_tokens: int = 500):
-    """Returns a configured LangChain chat model."""
-    api_key = os.getenv("GOOGLE_API_KEY")
-    if not api_key:
-        raise ValueError("GOOGLE_API_KEY is missing. Check your .env file.")
-    return ChatGoogleGenerativeAI(
-        model=model,
-        temperature=temperature,
-        max_output_tokens=max_output_tokens,
-        google_api_key=api_key,
-    )
+def get_llm(provider: str | None = None, model:str | None = None, temperature: float = 0.0):
+    """Return a LangChain chat model based on LLM_PROVIDER ('groq' or 'ollama')."""
+    selected_provider = (provider or os.getenv("LLM_PROVIDER", "groq")).strip().lower()
+
+    if selected_provider == "groq":
+        from langchain_groq import ChatGroq
+
+        api_key = os.getenv("GROQ_API_KEY")
+        if not api_key:
+            raise ValueError("GROQ_API_KEY is missing in your .env file.")
+        return ChatGroq(
+            model=model or os.getenv("GROQ_MODEL", "openai/gpt-oss-120b"),
+            groq_api_key=api_key,
+            temperature=temperature,
+        )
+
+    if selected_provider == "ollama":
+        from langchain_ollama import ChatOllama
+
+        return ChatOllama(
+            model=model or os.getenv("OLLAMA_MODEL", "llama3.2"),
+            temperature=temperature,
+        )
+
+    raise ValueError(f"Unsupported LLM_PROVIDER: '{selected_provider}'. Use 'groq' and 'ollama'.")
+    
