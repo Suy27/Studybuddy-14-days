@@ -48,6 +48,8 @@ StudyBuddy — Day 4 LCEL Two-Step Chain
         │   StrOutputParser   │  (final plain-text bullets)    ┘
         └─────────────────────┘
 
+```
+
 ## Sample Output (Level: `professional`)
 
 ### Single Explanation (`explain_chain` — `mean`)
