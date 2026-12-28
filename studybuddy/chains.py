@@ -70,3 +70,26 @@ def make_quiz(topic: str, count: int = 3) -> QuizSet:
 ])
     chain = prompt | structured_llm
     return chain.invoke({"topic": topic, "count": count})
+
+    # --- Day 8 summarisation ---
+summarise_prompt = ChatPromptTemplate.from_template(
+    "Summarise the following content for a beginner in 5 clear bullet points:\n\n{text}"
+)
+summarise_chain = summarise_prompt | llm | parser
+
+
+def summarise_stuff(text: str, max_chars: int = 8000) -> str:
+    """Stuff method: put the text into one prompt (best for short documents)."""
+    return summarise_chain.invoke({"text": text[:max_chars]})
+
+
+def summarise_map_reduce(docs: list, max_chars_per_doc: int = 4000) -> str:
+    """Map-reduce method: summarise each Document/page, then summarise the summaries."""
+    if not docs:
+        return "No documents found to summarise."
+
+    page_summaries = summarise_chain.batch(
+        [{"text": doc.page_content[:max_chars_per_doc]} for doc in docs if doc.page_content.strip()]
+    )
+    combined = "\n\n".join(page_summaries)
+    return summarise_chain.invoke({"text": combined})
