@@ -14,7 +14,7 @@ class FlashcardSet(BaseModel):
 class QuizQuestion(BaseModel):
     question: str = Field(description="A clear multiple-choice question")
     options: list[str] = Field(
-        description="Exactly 4 distinct answer choices (do not prefix with A/B/C/D)",
+        description="Exactly 5 distinct answer choices (do not prefix with A/B/C/D)",
         min_length=4,
         max_length=4,
     )
@@ -27,4 +27,8 @@ class QuizQuestion(BaseModel):
 
 class QuizSet(BaseModel):
     topic: str = Field(description="The study topic for this quiz")
-    questions: list[QuizQuestion] = Field(description="List of multiple-choice quiz questions")
+    questions: list[QuizQuestion] = Field(
+        description="Exactly 5 multiple-choice quiz questions",
+        min_length=5,
+        max_length=5,
+    )
