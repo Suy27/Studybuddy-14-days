@@ -1,16 +1,19 @@
 import streamlit as st
 from langchain_core.messages import AIMessage, HumanMessage
-from studybuddy.chains import make_flashcards, study_chain, summarise_map_reduce, make_quiz
+from studybuddy.chains import make_flashcards, study_chain, summarise_map_reduce
 from studybuddy.chat import chat, new_history
 from studybuddy.loaders import load_all
+from studybuddy.rag import ask_notes
 
-st.set_page_config(page_title="StudyBuddy v0.1", page_icon="📚", layout="wide")
-st.title("📚 StudyBuddy v0.1")
-st.caption("Your AI study companion — Chat, Explain, Flashcards & Notes Summary powered by LangChain.")
+st.set_page_config(page_title="StudyBuddy v0.2", page_icon="📚", layout="wide")
+st.title("📚 StudyBuddy v0.2")
+st.caption("Your AI study companion — Chat, Ask My Notes (RAG), Explain, Flashcards & Notes Summary.")
 
 # --- Initialize session state ---
 if "history" not in st.session_state:
     st.session_state.history = new_history()
+if "rag_history" not in st.session_state:
+    st.session_state.rag_history = []
 if "explain_output" not in st.session_state:
     st.session_state.explain_output = None
 if "flashcards" not in st.session_state:
@@ -19,20 +22,20 @@ if "last_topic" not in st.session_state:
     st.session_state.last_topic = ""
 if "notes_summary" not in st.session_state:
     st.session_state.notes_summary = None
-if "quiz" not in st.session_state:
-    st.session_state.quiz = None
-if "quiz" not in st.session_state:
-    st.session_state.quiz = None
-if "quiz_submitted" not in st.session_state:
-    st.session_state.quiz_submitted = False
 
-
-# --- Sidebar: Explain, Flashcards & Summarise Notes ---
+# --- Sidebar: Mode + Study Tools ---
 with st.sidebar:
+    st.header("🧭 Mode")
+    mode = st.radio(
+        "Choose how to interact:",
+        ["Chat", "Ask my notes (RAG)"],
+        index=1,
+    )
+
+    st.divider()
     st.header("🛠️ Study Tools")
-    topic = st.text_input("Topic", placeholder="e.g., prompt templates, mean, Hiragana")
+    topic = st.text_input("Topic", placeholder="e.g., DAX, star schema, grammar")
     level = st.selectbox("Level (for Explain)", ["school", "college", "professional"], index=1)
-    
 
     col1, col2 = st.columns(2)
     with col1:
@@ -41,13 +44,16 @@ with st.sidebar:
         cards_clicked = st.button("Flashcards", use_container_width=True)
 
     summarise_clicked = st.button("Summarise my notes", use_container_width=True)
-    quiz_clicked = st.button("Generate 5-Q Quiz", use_container_width=True)
-
 
     st.divider()
-    max_messages = st.slider("History trim limit (messages)", min_value=4, max_value=20, value=10, step=2)
-    if st.button("Clear Chat", use_container_width=True):
+    if mode == "Chat":
+        max_messages = st.slider("History trim limit (messages)", min_value=4, max_value=20, value=10, step=2)
+    else:
+        top_k = st.slider("Chunks to retrieve (k)", min_value=2, max_value=8, value=4, step=1)
+
+    if st.button("Clear Current View", use_container_width=True):
         st.session_state.history = new_history()
+        st.session_state.rag_history = []
         st.session_state.explain_output = None
         st.session_state.flashcards = None
         st.session_state.notes_summary = None
@@ -75,20 +81,7 @@ if summarise_clicked:
         docs = load_all("data")
         st.session_state.notes_summary = (len(docs), summarise_map_reduce(docs))
 
-if quiz_clicked:
-    if not topic.strip():
-        st.sidebar.warning("Enter a topic first.")
-    else:
-        with st.spinner("Generating 5 quiz questions..."):
-            st.session_state.quiz = make_quiz(topic, count=5)
-            st.session_state.quiz_submitted = False
-            for i in range(5):
-                st.session_state.pop(f"quiz_q_{i}", None)
-
-
-
-
-# --- Render sidebar tool outputs above chat (persisted in session_state) ---
+# --- Render sidebar tool outputs above chat ---
 if st.session_state.notes_summary:
     doc_count, summary_text = st.session_state.notes_summary
     with st.expander(f"📄 Summary of my notes ({doc_count} docs loaded)", expanded=True):
@@ -105,59 +98,53 @@ if st.session_state.flashcards:
             st.write(card.answer)
     st.divider()
 
-if st.session_state.quiz:
-    labels = ["A", "B", "C", "D"]
-    with st.expander(f"📝 Quiz: {st.session_state.quiz.topic}", expanded=True):
-        with st.form("quiz_form"):
-            user_choices = []
-            for i, q in enumerate(st.session_state.quiz.questions):
-                display_options = [f"{labels[idx]}. {opt}" for idx, opt in enumerate(q.options)]
-                choice = st.radio(
-                    f"**{i + 1}. {q.question}**",
-                    options=range(len(q.options)),
-                    format_func=lambda idx, opts=display_options: opts[idx],
-                    index=None,
-                    key=f"quiz_q_{i}",
-                )
-                user_choices.append(choice)
+# --- Main Area: Chat vs Ask my notes (RAG) ---
+if mode == "Chat":
+    for msg in st.session_state.history[1:]:
+        if isinstance(msg, HumanMessage):
+            st.chat_message("user").write(msg.content)
+        elif isinstance(msg, AIMessage):
+            st.chat_message("assistant").write(msg.content)
 
-            submitted = st.form_submit_button("Check Answers")
+    if prompt := st.chat_input("Ask StudyBuddy anything you are studying..."):
+        st.chat_message("user").write(prompt)
+        with st.spinner("Thinking..."):
+            reply, updated_history = chat(
+                st.session_state.history,
+                prompt,
+                max_messages=max_messages,
+            )
+        st.session_state.history = updated_history
+        st.chat_message("assistant").write(reply.content)
 
-        if submitted:
-            st.session_state.quiz_submitted = True
+else:
+    for item in st.session_state.rag_history:
+        st.chat_message("user").write(item["question"])
+        with st.chat_message("assistant"):
+            st.markdown(item["answer"])
+            with st.expander(f"🔎 Sources retrieved ({len(item['sources'])} chunks)"):
+                for idx, doc in enumerate(item["sources"], start=1):
+                    src = doc.metadata.get("source", "unknown")
+                    pg = doc.metadata.get("page", "-")
+                    st.markdown(f"**[{idx}] `{src}` (p.{pg})**")
+                    st.caption(doc.page_content[:400] + ("..." if len(doc.page_content) > 400 else ""))
 
-        if st.session_state.quiz_submitted:
-            score = 0
-            st.divider()
-            for i, q in enumerate(st.session_state.quiz.questions):
-                picked = user_choices[i]
-                correct_text = f"{labels[q.correct_index]}. {q.options[q.correct_index]}"
-                if picked is None:
-                    st.warning(f"Q{i + 1}: Not answered — Correct answer: **{correct_text}**")
-                elif picked == q.correct_index:
-                    score += 1
-                    st.success(f"Q{i + 1}: Correct! (**{correct_text}**)")
-                else:
-                    picked_text = f"{labels[picked]}. {q.options[picked]}"
-                    st.error(f"Q{i + 1}: You picked **{picked_text}** — Correct: **{correct_text}**")
+    if question := st.chat_input("Ask a question grounded in your data/ notes..."):
+        st.chat_message("user").write(question)
+        with st.spinner("Searching notes and generating grounded answer..."):
+            answer, source_docs = ask_notes(question, k=top_k)
 
-            st.info(f"**Final Score: {score} / {len(st.session_state.quiz.questions)}**")
+        st.session_state.rag_history.append({
+            "question": question,
+            "answer": answer,
+            "sources": source_docs,
+        })
 
-# --- Render existing chat history (skip index 0 SystemMessage) ---
-for msg in st.session_state.history[1:]:
-    if isinstance(msg, HumanMessage):
-        st.chat_message("user").write(msg.content)
-    elif isinstance(msg, AIMessage):
-        st.chat_message("assistant").write(msg.content)
-
-# --- Chat input ---
-if prompt := st.chat_input("Ask StudyBuddy anything you are studying..."):
-    st.chat_message("user").write(prompt)
-    with st.spinner("Thinking..."):
-        reply, updated_history = chat(
-            st.session_state.history,
-            prompt,
-            max_messages=max_messages,
-        )
-    st.session_state.history = updated_history
-    st.chat_message("assistant").write(reply.content)
+        with st.chat_message("assistant"):
+            st.markdown(answer)
+            with st.expander(f"🔎 Sources retrieved ({len(source_docs)} chunks)"):
+                for idx, doc in enumerate(source_docs, start=1):
+                    src = doc.metadata.get("source", "unknown")
+                    pg = doc.metadata.get("page", "-")
+                    st.markdown(f"**[{idx}] `{src}` (p.{pg})**")
+                    st.caption(doc.page_content[:400] + ("..." if len(doc.page_content) > 400 else ""))
